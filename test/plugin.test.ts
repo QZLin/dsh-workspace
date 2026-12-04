@@ -5,14 +5,14 @@ import { apply, inject } from '../index.js';
 import {
   FakeRegistry, JsonPeer, TEST_TIMEOUT, assertResult, deadline, fixture,
   isolatedEndpoint, removeScratchDirectory, scratchDirectory,
-} from './support/fixtures.mjs';
+} from './support/fixtures.js';
 
 const options = { timeout: TEST_TIMEOUT };
 const ping = {
-  service: 'dsh-workspace', protocolVersion: 1, profile: process.env.DSH_PROFILE || null,
+  service: 'dsh-workspace', protocolVersion: 2, profile: process.env.DSH_PROFILE || null,
 };
 
-async function contextFixture(t, { registry = new FakeRegistry(), logger } = {}) {
+async function contextFixture(t, { registry = new FakeRegistry(), logger }: { registry?: FakeRegistry; logger?: any } = {}) {
   const directory = await scratchDirectory();
   const endpoint = isolatedEndpoint(directory);
   const effects = [];

@@ -1,16 +1,29 @@
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { posix, win32 } from 'node:path';
+import { posix, win32, type PlatformPath } from 'node:path';
 
 export const SOCKET_FILENAME = '.dsh-workspace.sock';
 export const PIPE_PREFIX = '\\\\.\\pipe\\dsh-workspace-';
 
-function nonblank(value) {
+export interface EndpointOptions {
+  platform?: NodeJS.Platform;
+  env?: Record<string, string | undefined>;
+  dshHome?: string;
+  endpoint?: string;
+  home?: string;
+  cwd?: string;
+}
+
+function nonblank(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== '';
 }
 
+function pathsFor(platform: NodeJS.Platform): PlatformPath {
+  return platform === 'win32' ? win32 : posix;
+}
+
 // This is exclusively transport configuration. Never use it on workspace paths.
-function expandHome(value, home, paths) {
+function expandHome(value: string, home: string, paths: PlatformPath): string {
   if (value === '~') return home;
   if (value.startsWith('~/') || value.startsWith('~\\')) {
     return paths.join(home, value.slice(2));
@@ -18,17 +31,17 @@ function expandHome(value, home, paths) {
   return value;
 }
 
-function option(value, name) {
+function option(value: unknown, name: string): void {
   if (value !== undefined && !nonblank(value)) {
     throw new TypeError(`${name} must be a non-empty string`);
   }
 }
 
-function asciiLower(value) {
+function asciiLower(value: string): string {
   return value.replace(/[A-Z]/g, (character) => character.toLowerCase());
 }
 
-export function validateEndpoint(endpoint, platform = process.platform) {
+export function validateEndpoint(endpoint: unknown, platform: NodeJS.Platform = process.platform): string {
   if (!nonblank(endpoint) || endpoint.includes('\0')) {
     throw new TypeError('IPC endpoint must be a non-empty string without NUL bytes');
   }
@@ -61,18 +74,19 @@ export function resolveEndpoint({
   endpoint,
   home = homedir(),
   cwd = process.cwd(),
-} = {}) {
+}: EndpointOptions = {}): string {
   option(endpoint, 'endpoint');
   option(dshHome, 'dshHome');
-  const paths = platform === 'win32' ? win32 : posix;
-  const override = endpoint ?? (nonblank(env[platform === 'win32' ? 'DSH_WORKSPACE_PIPE' : 'DSH_WORKSPACE_SOCKET'])
-    ? env[platform === 'win32' ? 'DSH_WORKSPACE_PIPE' : 'DSH_WORKSPACE_SOCKET'] : undefined);
+  const paths = pathsFor(platform);
+  const envName = platform === 'win32' ? 'DSH_WORKSPACE_PIPE' : 'DSH_WORKSPACE_SOCKET';
+  const fromEnv = env[envName];
+  const override = endpoint ?? (nonblank(fromEnv) ? fromEnv : undefined);
   if (override !== undefined) {
     const resolved = platform === 'win32' ? override : paths.resolve(cwd, expandHome(override, home, paths));
     return validateEndpoint(resolved, platform);
   }
-  const root = dshHome ?? (nonblank(env.DSH_HOME) ? env.DSH_HOME : paths.join(home, '.dsh'));
-  const absoluteHome = paths.resolve(cwd, expandHome(root, home, paths));
+  const configured = dshHome ?? (nonblank(env.DSH_HOME) ? env.DSH_HOME : paths.join(home, '.dsh'));
+  const absoluteHome = paths.resolve(cwd, expandHome(configured, home, paths));
   if (absoluteHome.includes('\0')) throw new TypeError('Resolved DSH home must not contain NUL bytes');
   if (platform !== 'win32') {
     return validateEndpoint(paths.join(absoluteHome, SOCKET_FILENAME), platform);

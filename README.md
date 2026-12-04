@@ -11,15 +11,19 @@
 
 通过当前 DSH 的插件管理器安装本项目目录或打包的 npm bundle，启用后在当前 Host 生效。不要通过另一个 `dsh --profile ...` 命令启动服务。
 
-本包的 [安装补丁](cordis.patch.yml) 仅插入 `workspace-ipc` 一行；[插件入口](index.js) 明确声明 `inject: ['workspaceRegistry']`。当前 profile 必须已经提供该服务；插件不会为了满足依赖自行创建新的 profile 或启动另一个 registry。
+本包的 [安装补丁](cordis.patch.yml) 仅插入 `workspace-ipc` 一行；[插件入口](index.ts) 明确声明 `inject: ['workspaceRegistry']`。当前 profile 必须已经提供该服务；插件不会为了满足依赖自行创建新的 profile 或启动另一个 registry。
 
-本地目录安装是链接安装，必须保留该目录。分发时可以使用 `npm pack` 生成不可变的 bundle。Host 插件只有 Node 内建模块依赖，没有安装脚本。
+源码是 TypeScript，运行的是编译产物 `lib/`。本地目录安装是链接安装，必须保留该目录，并先执行 `npm run build` 生成 `lib/`。分发时使用 `npm pack`：`files` 只包含编译后的 JavaScript 与 `.d.ts`，不含 TypeScript 源码，因此 `npm pack` 前必须先构建。Host 插件只有 Node 内建模块依赖，没有安装脚本。
 
 ### 原生 CLI
 
-开发时需要 Go 1.22+ 和 Node 22+（Node 仅用于构建脚本/Host），Windows 命名管道使用 `go-winio`，依赖固定在 [Go 模块清单](cli/go.mod) 与 [依赖校验文件](cli/go.sum)。
+开发时需要 Go 1.22+ 和 Node 22+（Node 用于编译 TypeScript、构建脚本与 Host），Windows 命名管道使用 `go-winio`，依赖固定在 [Go 模块清单](cli/go.mod) 与 [依赖校验文件](cli/go.sum)。
 
 ```sh
+# 先编译 TypeScript 到 lib/，构建脚本本身也从那里运行
+npm install
+npm run build
+
 # 当前系统的独立二进制
 npm run build:cli
 
@@ -44,43 +48,54 @@ dsh-workspace list
 
 ## 命令
 
+**工作区默认用路径定位，需要时用 `--id` 按 id 定位。** 每个命令只接受一种目标：位置参数给路径，或 `--id <id>` 代替它，两者同时给出是参数错误。
+
 | 命令 | 行为 |
 | --- | --- |
-| `add <path> [--title <title>]` | 注册现有目录；返回 `{id,path,title}`；重复添加复用原 id，**不改原标题** |
+| `add <path> [--title <title>]` | 注册现有目录；返回 `{id,path,title}`；该路径已属于某工作区时复用它，**不改原标题** |
 | `list` | 按 registry 的持久化展示顺序列出工作区 |
-| `get <id>` | 获取工作区与 `createdAt`、`updatedAt`、`sessionIds` |
-| `rename <id> <title>` | 改显示标题；重复同标题不写入、不改变 `updatedAt` |
-| `remove <id>` | **只删除注册**；保留目录、文件和所有会话日志；未知 id 返回 `deleted:false`，退出 0 |
-| `move <id> [--before <id>]` | 移至指定工作区之前；不提供锚点则追加到末尾 |
-| `resolve <path>` | 按路径查询已有工作区，不创建；现有未注册目录返回 `null` |
-| `status <id>` | 查询 `ok` / `missing-dir` |
+| `get <path>` \| `get --id <id>` | 获取工作区与 `createdAt`、`updatedAt`、`sessionIds` |
+| `rename <path> <title>` \| `rename --id <id> <title>` | 改显示标题；重复同标题不写入、不改变 `updatedAt` |
+| `remove <path>` \| `remove --id <id>` | **只删除注册**；保留目录、文件和所有会话日志；未命中返回 `{id:null,deleted:false}`，退出 0 |
+| `move <path> [--before <path>]` \| `move --id <id> [--before-id <id>]` | 移至指定工作区之前；不提供锚点则追加到末尾 |
+| `resolve <path>` | 按路径查询已有工作区，不创建；未注册目录返回 `null` |
+| `status <path>` \| `status --id <id>` | 查询 `ok` / `missing-dir` |
 | `ping` | 查询 IPC 服务和当前服务所属 profile 的可用名称（不可用时为 `null`） |
 | `endpoint` | 离线显示将连接的端点，不发起任何请求 |
 
-`remove` 也可写成 `delete` / `rm`。`--help` / `-h` 显示说明，`--version` / `-v` 显示版本。
+`remove` 也可写成 `delete` / `rm`。`--before-path` 是 `--before` 的显式别名，`--before-id` 按 id 指定锚点。`--help` / `-h` 显示说明，`--version` / `-v` 显示版本。
 
 ```sh
 dsh-workspace add /absolute/project --title "项目 A"
+dsh-workspace add . --title "当前目录"          # 相对路径按当前目录解析
 dsh-workspace add /absolute/project --title "不会覆盖已有标题"
 dsh-workspace list --json
-dsh-workspace get WORKSPACE_ID --json
-dsh-workspace rename WORKSPACE_ID "新的标题"
-dsh-workspace move WORKSPACE_ID --before ANOTHER_WORKSPACE_ID
+dsh-workspace get /absolute/project --json      # 默认按路径
+dsh-workspace get --id WORKSPACE_ID --json      # 或按 id
+dsh-workspace rename /absolute/project "新的标题"
+dsh-workspace rename --id WORKSPACE_ID "新的标题"
+dsh-workspace move /absolute/project --before /absolute/other
+dsh-workspace move --id WORKSPACE_ID --before-id ANOTHER_WORKSPACE_ID
 dsh-workspace resolve /absolute/project --json
-dsh-workspace status WORKSPACE_ID
-dsh-workspace remove WORKSPACE_ID
+dsh-workspace status .
+dsh-workspace remove .
+dsh-workspace remove --id WORKSPACE_ID
 ```
 
 Windows 示例：
 
 ```powershell
 dsh-workspace add 'C:\Projects\项目 A' --title '项目 A'
-dsh-workspace add 'C:\Projects\项目 A' --json
+dsh-workspace add . --json
+dsh-workspace remove 'C:\Projects\项目 A'
+dsh-workspace remove --id WORKSPACE_ID
 ```
 
-**业务路径永远不在客户端校验或规范化。** `add` 的参数原样送到 `ctx.workspaceRegistry.create(path, title?)`：不调用 `Abs/Clean/Stat/realpath`，不展开 `~`，不帮相对路径补当前目录。相对路径、盘符相对路径、缺失路径和普通文件都会由 DSH 拒绝，客户端以远端错误退出。`resolve` 同样原样交给 registry 的 `resolveByPath()`。如果要处理以 `-` 开头的参数，可以用 `--` 结束选项解析。
+**路径在客户端解析为绝对路径，其余判断仍属于 registry。** 只有 CLI 与用户共享同一个工作目录，所以相对路径（包括 `.`、`..`、盘符相对路径）在发送前由 CLI 用 `filepath.Abs` 解析，并去掉 `.`/`..` 段、重复分隔符和末尾分隔符；`add .` 于是等价于 `add <当前目录>`。`~` 不展开，缺失目录、普通文件和 NUL 等仍原样送到 registry，由它拒绝，客户端以远端错误退出。
 
-唯一允许的路径处理是 **IPC 端点 / DSH home 配置的发现**，这与业务目录路径严格分离。客户端只检查 JSON 的 UTF-8 可表示性及帧长度；无法编码的字符串以退出 2 拒绝，绝不由 JSON 编码器静默替换成其他路径。NUL 等可表示的业务字符串仍送到 registry，由它判定是否合法。
+**路径匹配容忍同一目录的不同写法。** 服务端先用 registry 的 `resolveByPath()`；它返回空时再按"原始拼写 + realpath 物理拼写"扫描，Windows 额外折叠 ASCII 大小写并忽略 `\\?\` 前缀。所以 `/abs/dir`、`/abs/dir/`、`/abs/dir/x/..`、经符号链接的另一条路径都能命中同一条记录，而 `/abs/dir-sibling` 不会误命中。**服务端不会把相对路径补成绝对路径**：请求里的相对路径直接是 `-32602`，避免 Host 用自己的 cwd 猜出无关目录。
+
+唯一允许的端点侧路径处理是 **IPC 端点 / DSH home 配置的发现**，这与业务目录路径严格分离。客户端只检查 JSON 的 UTF-8 可表示性及帧长度；无法编码的字符串以退出 2 拒绝，绝不由 JSON 编码器静默替换成其他路径。NUL 等可表示的业务字符串仍送到 registry，由它判定是否合法。如果要处理以 `-` 开头的参数，可以用 `--` 结束选项解析。
 
 ## 端点发现与 profile 绑定
 
@@ -145,7 +160,7 @@ dsh-workspace list --endpoint /data/dsh/.dsh-workspace.sock
 - 活跃端点不会被删除；Unix 只回收已证明拒绝连接、归当前用户且 inode 未变化的 stale socket，拒绝替换普通文件、目录、symlink 或其他用户的 socket。
 - Unix 内部使用同目录 **0700 随机私有目录中的 socket**，在 chmod0600 后原子发布硬链接作为公共端点，不修改进程级 umask。这样 libuv 关闭时只自动清理私有名称；插件按 inode 清理公共 socket，不删除被替换的公共文件。正常 dispose 清理两者及空私有目录；stale 恢复也清理同 inode 的旧私有别名。
 - Host 的 `ctx.effect` 负责 dispose：停止接收、关闭现有连接、释放监听器、清理自己拥有的 socket；重复 dispose 无副作用。已经执行的 registry 操作不能回滚或自动重放。
-- 限制请求 64 KiB、响应 8 MiB、连接数、待处理请求和响应缓冲；空闲连接 30 秒关闭。协议详情见 [JSON-RPC 协议](docs/protocol.md)。
+- 限制请求 64 KiB、响应 8 MiB、连接数、待处理请求和响应缓冲；空闲连接 30 秒关闭。协议版本为 **2**（路径定位工作区）。详情见 [JSON-RPC 协议](docs/protocol.md)。
 
 请保持 DSH home 和端点父目录为可信、当前用户控制的位置；不要把这个有修改权限的接口暴露给不可信账户。Unix 长 socket 路径有操作系统长度上限（macOS 103、Linux 107 UTF-8 字节），必要时使用更短的显式端点。
 
@@ -158,19 +173,22 @@ dsh-workspace list --endpoint /data/dsh/.dsh-workspace.sock
 ## 开发与验证
 
 ```sh
+npm install
+npm run build          # TypeScript -> lib/
+npm run typecheck      # 源码类型检查（严格模式）
 npm run check
-npm test
+npm test               # 编译并运行 lib/test/*.test.js
 go -C cli test ./...
 npm run build:cli
 
 # 必须已在当前运行 profile 安装插件；仅对 CLI 进行实际连接测试
-node scripts/verify-live.mjs
+node lib/scripts/verify-live.js
 
 npm pack --dry-run
 ```
 
-[Node 测试](test) 不启动 DSH，用注入的 registry double 和真实本地 IPC 测试协议、路径保真、幂等、错误、限流与 dispose。[Go 测试](cli) 验证独立 CLI 的参数、端点、IO、超时、协议与退出码。[跨平台 CI](.github/workflows/test.yml) 覆盖 Windows/macOS/Linux 与 Node 22/24；非 Unix 机器会明确跳过 chmod/stale/hardlink 的实机 Unix 测试，不把跳过写成通过。
+[Node 测试](test)（TypeScript，编译到 `lib/test/`）不启动 DSH，用注入的 registry double 和真实本地 IPC 测试协议、路径解析与匹配、幂等、错误、限流与 dispose。[Go 测试](cli) 验证独立 CLI 的参数、端点、IO、超时、协议与退出码。[自动迁移工作流](.github/workflows/dsh-migrate.yml)在 Linux runner 上运行 `npm run check`、`npm test` 与 `go -C cli test ./...`；非 Unix 机器上的 Go 测试会明确跳过 chmod/stale/hardlink 的实机 Unix 行为，不把跳过写成通过。
 
-[实际验证脚本](scripts/verify-live.mjs) 保存当前注册顺序，创建一个独立临时测试目录，检查 CLI 增查改序删和错误，再只移除它自己创建的工作区注册，并核对原注册列表完全恢复。它不创建 DSH profile，不删除真实项目目录或会话。连接不确定时不重试修改；会报告需要人工核对的测试 id。
+[实际验证脚本](scripts/verify-live.ts) 保存当前注册顺序，创建一个独立临时测试目录，检查 CLI 增查改序删和错误，再只移除它自己创建的工作区注册，并核对原注册列表完全恢复。它同时验证同一目录的多种写法（`.`、末尾分隔符、`x/..`）命中同一工作区，以及 `--id` 与路径两种目标等价。它不创建 DSH profile，不删除真实项目目录或会话。连接不确定时不重试修改；会报告需要人工核对的测试 id。
 
 源码与原创图标均按 [MIT 许可证](LICENSE) 提供。

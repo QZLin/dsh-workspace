@@ -3,9 +3,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { checkHost, parseRelease, scrubProbeLog } from '../scripts/check-dsh-host.mjs';
+import { checkHost, parseRelease, scrubProbeLog } from '../scripts/check-dsh-host.js';
+import { repoPath } from '../scripts/root.js';
 
 test('DSH releases accept canonical versions and dsh-v tags only', () => {
   assert.deepEqual(parseRelease('dsh-v0.2.2-rc.1'), {
@@ -34,9 +34,9 @@ function inlineConfig(workflow) {
 
 test('The workflow uses pinned QZLin v3 state and proposal semantics', async () => {
   const [workflow, manifest, probe] = await Promise.all([
-    readFile(new URL('../.github/workflows/dsh-migrate.yml', import.meta.url), 'utf8'),
-    readFile(new URL('../package.json', import.meta.url), 'utf8').then(JSON.parse),
-    readFile(new URL('../scripts/check-dsh-host.mjs', import.meta.url), 'utf8'),
+    readFile(repoPath('.github', 'workflows', 'dsh-migrate.yml'), 'utf8'),
+    readFile(repoPath('package.json'), 'utf8').then(JSON.parse),
+    readFile(repoPath('scripts', 'check-dsh-host.ts'), 'utf8'),
   ]);
   const config = inlineConfig(workflow);
 
@@ -51,13 +51,13 @@ test('The workflow uses pinned QZLin v3 state and proposal semantics', async () 
 
   // The configuration is inline only: no separate file carries it.
   assert.doesNotMatch(workflow, /\.github\/dsh-migrate-config\.yml/);
-  await assert.rejects(readFile(new URL('../.github/dsh-migrate-config.yml', import.meta.url), 'utf8'));
+  await assert.rejects(readFile(repoPath('.github', 'dsh-migrate-config.yml'), 'utf8'));
 
   assert.match(config, /^target: latest$/m);
   assert.match(config, /^\s+ownVersion: false$/m);
   assert.match(config, /^\s+- go -C cli test \.\/\.\.\.$/m);
   assert.match(config, /CGO_ENABLED=0 go -C cli build/);
-  assert.match(config, /^\s+- node scripts\/check-dsh-host\.mjs$/m);
+  assert.match(config, /^\s+- node lib\/scripts\/check-dsh-host\.js$/m);
   assert.match(config, /^\s+boot:\s*$/m);
   assert.match(config, /^\s+web:\s*$/m);
   assert.equal(config.match(/enabled: false/g)?.length, 2);
@@ -97,7 +97,7 @@ test('The Host probe requires the real Web profile and a read-only native IPC ha
       assert.deepEqual(args, ['ping', '--dshHome', home, '--json']);
       return {
         status: 0,
-        stdout: JSON.stringify({ service: 'dsh-workspace', protocolVersion: 1, profile: null }),
+        stdout: JSON.stringify({ service: 'dsh-workspace', protocolVersion: 2, profile: null }),
       };
     },
   });
@@ -120,7 +120,7 @@ test('A Web profile that cannot provide the plugin services fails instead of ski
 test('A server-ready line alone is insufficient when IPC is absent or has the wrong identity', async () => {
   for (const reply of [
     { status: 3, stderr: 'connection refused' },
-    { status: 0, stdout: JSON.stringify({ service: 'other-service', protocolVersion: 1 }) },
+    { status: 0, stdout: JSON.stringify({ service: 'other-service', protocolVersion: 2 }) },
   ]) {
     let stopped = 0;
     await assert.rejects(checkHost({
@@ -143,12 +143,12 @@ test('Web launch credentials are redacted before diagnostics are persisted', () 
 test('The probe exits non-zero and records why when the v3 Action context is missing', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-host-probe-test-'));
   t.after(() => rm(home, { recursive: true, force: true }));
-  const env = { ...process.env, DSH_MIGRATE_HOME: home };
+  const env: NodeJS.ProcessEnv = { ...process.env, DSH_MIGRATE_HOME: home };
   delete env.DSH_MIGRATE_APP_ROOT;
   delete env.GITHUB_ACTION_PATH;
   delete env.DSH_MIGRATE_TARGET_VERSION;
-  const result = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/check-dsh-host.mjs', import.meta.url))], {
-    env, cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8', timeout: 60_000,
+  const result = spawnSync(process.execPath, [repoPath('lib', 'scripts', 'check-dsh-host.js')], {
+    env, cwd: repoPath(), encoding: 'utf8', timeout: 60_000,
   });
   assert.equal(result.status, 1);
   assert.match(result.stdout, /web-host: fail/);
@@ -160,10 +160,10 @@ test('The probe exits non-zero and records why when the v3 Action context is mis
 test('The probe rejects a target release the v3 mechanical check cannot have produced', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-host-probe-test-'));
   t.after(() => rm(home, { recursive: true, force: true }));
-  const result = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/check-dsh-host.mjs', import.meta.url))], {
+  const result = spawnSync(process.execPath, [repoPath('lib', 'scripts', 'check-dsh-host.js')], {
     env: { ...process.env, DSH_MIGRATE_HOME: home, DSH_MIGRATE_APP_ROOT: home,
       DSH_MIGRATE_TARGET_VERSION: '0.2.2;echo injected' },
-    cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8', timeout: 60_000,
+    cwd: repoPath(), encoding: 'utf8', timeout: 60_000,
   });
   assert.equal(result.status, 1);
   assert.match(result.stdout, /Invalid DSH release/);

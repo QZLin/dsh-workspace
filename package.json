@@ -1,6 +1,6 @@
 {
   "name": "dsh-workspace-ipc",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local workspace JSON-RPC IPC for the running DeepSeek Harness profile, with an independent native dsh-workspace CLI.",
   "type": "module",
   "license": "MIT",
@@ -17,13 +17,18 @@
     }
   },
   "exports": {
-    ".": "./index.js",
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
-    "index.js",
-    "src/*.js",
+    "lib/index.js",
+    "lib/index.d.ts",
+    "lib/src/*.js",
+    "lib/src/*.d.ts",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
@@ -33,10 +38,17 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test test/*.test.mjs",
-    "check": "node scripts/check-package.mjs",
+    "build": "tsc -p tsconfig.json",
+    "build:test": "tsc -p tsconfig.test.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && npm run build:test && node --test lib/test/*.test.js",
+    "check": "npm run build && node lib/scripts/check-package.js",
     "test:cli": "go -C cli test ./...",
-    "build:cli": "node scripts/build-cli.mjs"
+    "build:cli": "node lib/scripts/build-cli.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^5.9.3"
   },
   "dsh": {
     "bundle": {

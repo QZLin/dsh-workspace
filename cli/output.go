@@ -26,31 +26,31 @@ func formatEndpoint(endpoint string, jsonMode bool) ([]byte, error) {
 
 // Validate the successful result in both output modes. --json writes just the
 // result, never the RPC envelope, and diagnostics always go to stderr.
-func formatResult(command string, raw json.RawMessage, jsonMode bool) ([]byte, error) {
+func formatResult(in invocation, raw json.RawMessage) ([]byte, error) {
 	var human strings.Builder
-	switch command {
+	switch in.command {
 	case "add", "rename", "resolve", "get":
-		if command == "resolve" && isNull(raw) {
+		if in.command == "resolve" && isNull(raw) {
 			human.WriteString("No workspace owns this path.\n")
 			break
 		}
 		summary, fields, err := parseSummary(raw)
 		if err != nil {
-			return nil, resultError(command, err)
+			return nil, resultError(in.command, err)
 		}
 		fmt.Fprintf(&human, "ID: %s\nTitle: %s\nPath: %s\n", summary.id, summary.title, summary.path)
-		if command == "get" {
+		if in.command == "get" {
 			created, err := requiredString(fields, "createdAt")
 			if err != nil {
-				return nil, resultError(command, err)
+				return nil, resultError(in.command, err)
 			}
 			updated, err := requiredString(fields, "updatedAt")
 			if err != nil {
-				return nil, resultError(command, err)
+				return nil, resultError(in.command, err)
 			}
 			sessions, err := requiredStrings(fields, "sessionIds")
 			if err != nil {
-				return nil, resultError(command, err)
+				return nil, resultError(in.command, err)
 			}
 			fmt.Fprintf(&human, "Created: %s\nUpdated: %s\nSessions: %s\n", created, updated, strings.Join(sessions, ", "))
 		}
@@ -66,7 +66,7 @@ func formatResult(command string, raw json.RawMessage, jsonMode bool) ([]byte, e
 			for _, entry := range entries {
 				summary, _, err := parseSummary(entry)
 				if err != nil {
-					return nil, resultError(command, err)
+					return nil, resultError(in.command, err)
 				}
 				fmt.Fprintf(&human, "%s\t%s\t%s\n", summary.id, summary.title, summary.path)
 			}
@@ -74,40 +74,40 @@ func formatResult(command string, raw json.RawMessage, jsonMode bool) ([]byte, e
 	case "remove":
 		fields, err := decodeObject(raw)
 		if err != nil {
-			return nil, resultError(command, err)
-		}
-		id, err := requiredString(fields, "id")
-		if err != nil {
-			return nil, resultError(command, err)
+			return nil, resultError(in.command, err)
 		}
 		deletedRaw, ok := fields["deleted"]
 		var deleted bool
 		if !ok || isNull(deletedRaw) || json.Unmarshal(deletedRaw, &deleted) != nil {
 			return nil, protocolError("invalid remove result: deleted must be a boolean")
 		}
-		if deleted {
-			fmt.Fprintf(&human, "Removed workspace %s.\n", id)
-		} else {
-			fmt.Fprintf(&human, "Workspace %s was not registered.\n", id)
+		if !deleted {
+			human.WriteString(describeMissingWorkspace(in))
+			break
 		}
+		id, err := requiredString(fields, "id")
+		if err != nil {
+			return nil, resultError(in.command, err)
+		}
+		fmt.Fprintf(&human, "Removed workspace %s.\n", id)
 	case "move":
 		fields, err := decodeObject(raw)
 		if err != nil {
-			return nil, resultError(command, err)
+			return nil, resultError(in.command, err)
 		}
 		order, err := requiredStrings(fields, "order")
 		if err != nil {
-			return nil, resultError(command, err)
+			return nil, resultError(in.command, err)
 		}
 		fmt.Fprintf(&human, "Order: %s\n", strings.Join(order, ", "))
 	case "status":
 		fields, err := decodeObject(raw)
 		if err != nil {
-			return nil, resultError(command, err)
+			return nil, resultError(in.command, err)
 		}
 		id, err := requiredString(fields, "id")
 		if err != nil {
-			return nil, resultError(command, err)
+			return nil, resultError(in.command, err)
 		}
 		status, err := requiredString(fields, "status")
 		if err != nil || (status != "ok" && status != "missing-dir") {
@@ -117,7 +117,7 @@ func formatResult(command string, raw json.RawMessage, jsonMode bool) ([]byte, e
 	case "ping":
 		fields, err := decodeObject(raw)
 		if err != nil {
-			return nil, resultError(command, err)
+			return nil, resultError(in.command, err)
 		}
 		service, err := requiredString(fields, "service")
 		if err != nil || service != "dsh-workspace" {
@@ -125,8 +125,8 @@ func formatResult(command string, raw json.RawMessage, jsonMode bool) ([]byte, e
 		}
 		protocolRaw, ok := fields["protocolVersion"]
 		var protocol int
-		if !ok || isNull(protocolRaw) || json.Unmarshal(protocolRaw, &protocol) != nil || protocol != 1 {
-			return nil, protocolError("invalid ping result: protocolVersion must be 1")
+		if !ok || isNull(protocolRaw) || json.Unmarshal(protocolRaw, &protocol) != nil || protocol != 2 {
+			return nil, protocolError("invalid ping result: protocolVersion must be 2")
 		}
 		profileRaw, ok := fields["profile"]
 		if !ok {
@@ -140,9 +140,9 @@ func formatResult(command string, raw json.RawMessage, jsonMode bool) ([]byte, e
 		}
 		fmt.Fprintf(&human, "%s (protocol %d, profile %s)\n", service, protocol, profile)
 	default:
-		return nil, protocolError("cannot format unknown command result %q", command)
+		return nil, protocolError("cannot format unknown command result %q", in.command)
 	}
-	if !jsonMode {
+	if !in.json {
 		return []byte(human.String()), nil
 	}
 	var compact bytes.Buffer
@@ -150,6 +150,15 @@ func formatResult(command string, raw json.RawMessage, jsonMode bool) ([]byte, e
 		return nil, protocolError("cannot encode JSON result: %v", err)
 	}
 	return append(compact.Bytes(), '\n'), nil
+}
+
+// describeMissingWorkspace explains a delete that matched nothing without
+// pretending the target was an id, which it usually is not.
+func describeMissingWorkspace(in invocation) string {
+	if in.id != nil {
+		return fmt.Sprintf("Workspace %s was not registered.\n", *in.id)
+	}
+	return fmt.Sprintf("No workspace owns this path: %s\n", in.args[0])
 }
 
 func parseSummary(raw []byte) (workspaceSummary, map[string]json.RawMessage, error) {

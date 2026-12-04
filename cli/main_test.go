@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -14,7 +16,10 @@ import (
 
 func cliScript(response string) (dependencies, *scriptConn, *int) {
 	client, conn, dials := scriptedClient(response)
-	return dependencies{resolver: unixResolver(map[string]string{"DSH_WORKSPACE_SOCKET": "/transport.sock"}), dial: client.dial, newID: client.newID}, conn, dials
+	return dependencies{
+		resolver: unixResolver(map[string]string{"DSH_WORKSPACE_SOCKET": "/transport.sock"}),
+		dial:     client.dial, newID: client.newID, absPath: fakeAbs,
+	}, conn, dials
 }
 
 func TestRunCommandsJSONAndRequestMappings(t *testing.T) {
@@ -24,19 +29,23 @@ func TestRunCommandsJSONAndRequestMappings(t *testing.T) {
 		params map[string]string
 		result string
 	}{
-		{[]string{"add", `~/missing/../raw`, "--title", "  raw title  "}, "workspace.add", map[string]string{"path": `~/missing/../raw`, "title": "  raw title  "}, `{"id":"id","path":"~/missing/../raw","title":"  raw title  "}`},
-		{[]string{"add", ""}, "workspace.add", map[string]string{"path": ""}, `{"id":"id","path":"","title":""}`},
+		{[]string{"add", "/missing/../raw", "--title", "  raw title  "}, "workspace.add", map[string]string{"path": "/raw", "title": "  raw title  "}, `{"id":"id","path":"/raw","title":"  raw title  "}`},
+		{[]string{"add", "."}, "workspace.add", map[string]string{"path": "/cwd"}, `{"id":"id","path":"/cwd","title":""}`},
 		{[]string{"list"}, "workspace.list", map[string]string{}, `[]`},
-		{[]string{"get", "id"}, "workspace.get", map[string]string{"id": "id"}, `{"id":"id","path":"raw","title":"title","createdAt":"2026-01-02T03:04:05.000Z","updatedAt":"2026-01-02T03:04:05.000Z","sessionIds":[]}`},
-		{[]string{"rename", "id", " \t title \n "}, "workspace.rename", map[string]string{"id": "id", "title": " \t title \n "}, `{"id":"id","path":"raw","title":" \t title \n "}`},
-		{[]string{"remove", "unknown"}, "workspace.remove", map[string]string{"id": "unknown"}, `{"id":"unknown","deleted":false}`},
-		{[]string{"delete", "id"}, "workspace.remove", map[string]string{"id": "id"}, `{"id":"id","deleted":true}`},
-		{[]string{"rm", "id"}, "workspace.remove", map[string]string{"id": "id"}, `{"id":"id","deleted":true}`},
-		{[]string{"move", "id", "--before", "before"}, "workspace.move", map[string]string{"id": "id", "beforeId": "before"}, `{"order":["id","before"]}`},
-		{[]string{"move", "id"}, "workspace.move", map[string]string{"id": "id"}, `{"order":["id"]}`},
-		{[]string{"resolve", `C:relative\..\raw`}, "workspace.resolve", map[string]string{"path": `C:relative\..\raw`}, `null`},
-		{[]string{"status", "id"}, "workspace.status", map[string]string{"id": "id"}, `{"id":"id","status":"missing-dir"}`},
-		{[]string{"ping"}, "workspace.ping", map[string]string{}, `{"service":"dsh-workspace","protocolVersion":1,"profile":null}`},
+		{[]string{"get", "/raw/./dir"}, "workspace.get", map[string]string{"path": "/raw/dir"}, `{"id":"id","path":"raw","title":"title","createdAt":"2026-01-02T03:04:05.000Z","updatedAt":"2026-01-02T03:04:05.000Z","sessionIds":[]}`},
+		{[]string{"get", "--id", "id"}, "workspace.get", map[string]string{"id": "id"}, `{"id":"id","path":"raw","title":"title","createdAt":"2026-01-02T03:04:05.000Z","updatedAt":"2026-01-02T03:04:05.000Z","sessionIds":[]}`},
+		{[]string{"rename", "--id", "id", " \t title \n "}, "workspace.rename", map[string]string{"id": "id", "title": " \t title \n "}, `{"id":"id","path":"raw","title":" \t title \n "}`},
+		{[]string{"remove", "/unknown"}, "workspace.remove", map[string]string{"path": "/unknown"}, `{"id":null,"deleted":false}`},
+		{[]string{"remove", "--id", "unknown"}, "workspace.remove", map[string]string{"id": "unknown"}, `{"id":null,"deleted":false}`},
+		{[]string{"delete", "/dir"}, "workspace.remove", map[string]string{"path": "/dir"}, `{"id":"id","deleted":true}`},
+		{[]string{"rm", "--id", "id"}, "workspace.remove", map[string]string{"id": "id"}, `{"id":"id","deleted":true}`},
+		{[]string{"move", "/dir", "--before", "/other"}, "workspace.move", map[string]string{"path": "/dir", "beforePath": "/other"}, `{"order":["id","before"]}`},
+		{[]string{"move", "/dir", "--before-id", "before"}, "workspace.move", map[string]string{"path": "/dir", "beforeId": "before"}, `{"order":["id","before"]}`},
+		{[]string{"move", "--id", "id"}, "workspace.move", map[string]string{"id": "id"}, `{"order":["id"]}`},
+		{[]string{"resolve", "/raw"}, "workspace.resolve", map[string]string{"path": "/raw"}, `null`},
+		{[]string{"status", "/dir"}, "workspace.status", map[string]string{"path": "/dir"}, `{"id":"id","status":"missing-dir"}`},
+		{[]string{"status", "--id", "id"}, "workspace.status", map[string]string{"id": "id"}, `{"id":"id","status":"missing-dir"}`},
+		{[]string{"ping"}, "workspace.ping", map[string]string{}, `{"service":"dsh-workspace","protocolVersion":2,"profile":null}`},
 	}
 	for _, tc := range cases {
 		t.Run(strings.Join(tc.args, "/"), func(t *testing.T) {
@@ -58,8 +67,33 @@ func TestRunCommandsJSONAndRequestMappings(t *testing.T) {
 	}
 }
 
+func TestRunAbsolutePathUsesTheRealWorkingDirectory(t *testing.T) {
+	// nativeDependencies must apply this process's cwd, not a stub.
+	deps, conn, dials := cliScript(successResponse(`{"id":"id","deleted":true}`) + "\n")
+	deps.absPath = filepath.Abs
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{"remove", ".", "--json"}, &stdout, &stderr, deps)
+	if code != exitSuccess || stderr.Len() != 0 || *dials != 1 {
+		t.Fatalf("code=%d stdout=%q stderr=%q dials=%d", code, &stdout, &stderr, *dials)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var request rpcRequest
+	if err := json.Unmarshal(conn.written, &request); err != nil {
+		t.Fatal(err)
+	}
+	if request.Params["path"] != cwd {
+		t.Fatalf("path = %q, want the caller's cwd %q", request.Params["path"], cwd)
+	}
+	if _, ok := request.Params["id"]; ok {
+		t.Fatalf("a path argument must not also send an id: %#v", request.Params)
+	}
+}
+
 func TestRunArgumentAndRemoteDiagnosticsOnlyStderr(t *testing.T) {
-	for _, args := range [][]string{{}, {"add"}, {"list", "extra"}, {"ping", "--timeout", "0"}, {"endpoint", "--dshHome", " "}} {
+	for _, args := range [][]string{{}, {"add"}, {"list", "extra"}, {"ping", "--timeout", "0"}, {"endpoint", "--dshHome", " "}, {"get", "--id", " "}, {"remove", ""}} {
 		deps, _, dials := cliScript("")
 		var stdout, stderr bytes.Buffer
 		code := run(context.Background(), args, &stdout, &stderr, deps)
@@ -67,16 +101,16 @@ func TestRunArgumentAndRemoteDiagnosticsOnlyStderr(t *testing.T) {
 			t.Fatalf("args %q: code=%d stdout=%q stderr=%q dials=%d", args, code, &stdout, &stderr, *dials)
 		}
 	}
-	response := `{"jsonrpc":"2.0","id":"request-id","error":{"code":-32001,"message":"not registered","data":{"id":"bad"}}}` + "\n"
+	response := `{"jsonrpc":"2.0","id":"request-id","error":{"code":-32004,"message":"not registered","data":{"id":"bad"}}}` + "\n"
 	for _, jsonMode := range []bool{false, true} {
 		deps, _, dials := cliScript(response)
 		var stdout, stderr bytes.Buffer
-		args := []string{"get", "bad"}
+		args := []string{"get", "--id", "bad"}
 		if jsonMode {
 			args = append(args, "--json")
 		}
 		code := run(context.Background(), args, &stdout, &stderr, deps)
-		if code != exitRemote || stdout.Len() != 0 || !strings.Contains(stderr.String(), "-32001") || !strings.Contains(stderr.String(), "not registered") || *dials != 1 {
+		if code != exitRemote || stdout.Len() != 0 || !strings.Contains(stderr.String(), "-32004") || !strings.Contains(stderr.String(), "not registered") || *dials != 1 {
 			t.Fatalf("remote error: code=%d stdout=%q stderr=%q dials=%d", code, &stdout, &stderr, *dials)
 		}
 	}
@@ -114,7 +148,7 @@ func TestRunConnectionTimeoutAndProtocolExitCodes(t *testing.T) {
 			return nil, errors.New("endpoint missing")
 		}
 		var stdout, stderr bytes.Buffer
-		code := run(context.Background(), []string{"remove", "id", "--timeout=10", "--json"}, &stdout, &stderr, deps)
+		code := run(context.Background(), []string{"remove", "--id", "id", "--timeout=10", "--json"}, &stdout, &stderr, deps)
 		want := exitIO
 		if timeout {
 			want = exitTimeout
@@ -127,7 +161,7 @@ func TestRunConnectionTimeoutAndProtocolExitCodes(t *testing.T) {
 
 func TestRunUnencodableArgumentsDoNotMutateOrConnect(t *testing.T) {
 	invalid := string([]byte{0xff})
-	for _, args := range [][]string{{"add", invalid}, {"add", "raw", "--title", invalid}, {"rename", "id", invalid}} {
+	for _, args := range [][]string{{"add", "/raw", "--title", invalid}, {"rename", "--id", "id", invalid}} {
 		deps, conn, dials := cliScript("")
 		var stdout, stderr bytes.Buffer
 		code := run(context.Background(), args, &stdout, &stderr, deps)
@@ -138,7 +172,7 @@ func TestRunUnencodableArgumentsDoNotMutateOrConnect(t *testing.T) {
 }
 
 func TestRunOfflineEndpointHelpAndVersion(t *testing.T) {
-	deps := dependencies{resolver: unixResolver(nil)}
+	deps := dependencies{resolver: unixResolver(nil), absPath: fakeAbs}
 	deps.dial = func(context.Context, string) (net.Conn, error) { t.Fatal("offline command dialed"); return nil, nil }
 	deps.newID = func() (string, error) { t.Fatal("offline command generated request ID"); return "", nil }
 	for _, tc := range []struct {

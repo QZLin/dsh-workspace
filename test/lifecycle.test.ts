@@ -10,11 +10,11 @@ import {
   FakeRegistry, JsonPeer, TEST_TIMEOUT, assertError, assertResult, closeServer,
   deadline, deferred, fixture, isolatedEndpoint, listen, removeScratchDirectory,
   request, scratchDirectory,
-} from './support/fixtures.mjs';
+} from './support/fixtures.js';
 
 const options = { timeout: TEST_TIMEOUT };
 const unixOnly = { ...options, skip: process.platform === 'win32' ? 'Unix filesystem socket behavior' : false };
-const ping = { service: 'dsh-workspace', protocolVersion: 1, profile: null };
+const ping = { service: 'dsh-workspace', protocolVersion: 2, profile: null };
 const PRIVATE_ALIAS = /^\._dwi[0-9a-f]{12}$/;
 
 async function ownedPrivateLayout(directory, endpoint) {
@@ -179,14 +179,14 @@ test('An accepted complete frame commits once across write-end shutdown', option
 test('Disposal does not replay or roll back an executing mutation and skips operations still queued', options, async (t) => {
   const entered = deferred();
   const release = deferred();
-  const committed = deferred();
+  const committed = deferred<void>();
   t.after(() => release.resolve());
   const registry = new FakeRegistry({ hooks: {
     async create(rawPath, title, self) {
       entered.resolve();
       await release.promise;
       const workspace = self.seed({ id: 'executed-once', path: rawPath, title });
-      committed.resolve(workspace);
+      committed.resolve();
       return workspace;
     },
   } });
@@ -462,7 +462,7 @@ test('Unix permission errors during liveness probing never justify unlinking the
   const before = await fs.lstat(endpoint);
   await assert.rejects(async () => {
     unexpected = await createWorkspaceIpcServer({ registry: new FakeRegistry(), endpoint });
-  }, (error) => ['EACCES', 'EPERM'].includes(error.code));
+  }, (error: NodeJS.ErrnoException) => ['EACCES', 'EPERM'].includes(error.code ?? ''));
   const after = await fs.lstat(endpoint);
   assert.equal(after.isSocket(), true);
   assert.equal(after.ino, before.ino);

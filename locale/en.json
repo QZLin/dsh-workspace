@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Workspace IPC & CLI",
-    "description": "Manage workspaces in this running profile from the native dsh-workspace CLI over a local socket or named pipe. No extra DSH profile is started."
+    "description": "Manage workspaces in this running profile from the native dsh-workspace CLI over a local socket or named pipe. Address a workspace by path by default, or by --id. No extra DSH profile is started."
   }
 }

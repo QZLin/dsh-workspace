@@ -6,16 +6,16 @@ import {
   FakeRegistry, REQUEST_LIMIT, RESPONSE_LIMIT, TEST_ROOT, TEST_TIMEOUT,
   assertError, assertResult, basic, deadline, deferred, fixture,
   isolatedEndpoint, removeScratchDirectory, request, scratchDirectory,
-} from './support/fixtures.mjs';
+} from './support/fixtures.js';
 
 const options = { timeout: TEST_TIMEOUT };
-const ping = { service: 'dsh-workspace', protocolVersion: 1, profile: null };
+const ping = { service: 'dsh-workspace', protocolVersion: 2, profile: null };
 
-function sizedAdd(size, id, suffix = id) {
+function sizedAdd(size: number, id: unknown, suffix: string = String(id)) {
   const value = request('workspace.add', { path: path.join(TEST_ROOT, suffix), title: '' }, id);
   const overhead = Buffer.byteLength(JSON.stringify(value));
   assert.ok(size >= overhead);
-  value.params.title = 'x'.repeat(size - overhead);
+  (value.params as { title: string }).title = 'x'.repeat(size - overhead);
   const bytes = Buffer.from(JSON.stringify(value));
   assert.equal(bytes.length, size);
   return { value, bytes };
@@ -47,7 +47,7 @@ test('The default 64-KiB request limit excludes LF and terminal CR, even with fr
     const response = await peer.next();
     assert.equal(response.id, frame.value.id);
     assertResult(response, frame.value.id, {
-      id: response.result.id, path: frame.value.params.path, title: frame.value.params.title,
+      id: response.result.id, path: (frame.value.params as { path: string }).path, title: (frame.value.params as { title: string }).title,
     });
   }
 
@@ -61,7 +61,7 @@ test('The default 64-KiB request limit excludes LF and terminal CR, even with fr
   await peer.write(Buffer.from('\n'));
   const response = await peer.next();
   assertResult(response, 'fragmented-crlf', {
-    id: response.result.id, path: fragmented.value.params.path, title: fragmented.value.params.title,
+    id: response.result.id, path: (fragmented.value.params as { path: string }).path, title: (fragmented.value.params as { title: string }).title,
   });
   assert.equal(fx.registry.callsFor('create').length, 4);
 });
@@ -280,7 +280,7 @@ test('Every transport limit rejects invalid values before attempting to bind', o
     }
   }
   await assert.rejects(createWorkspaceIpcServer({ endpoint }), TypeError);
-  for (const endpointValue of [12345, { host: '127.0.0.1', port: 12345 }, null]) {
-    await assert.rejects(createWorkspaceIpcServer({ registry: new FakeRegistry(), endpoint: endpointValue }), TypeError);
+  for (const endpointValue of [12345, { host: '127.0.0.1', port: 12345 }, null] as unknown[]) {
+    await assert.rejects(createWorkspaceIpcServer({ registry: new FakeRegistry(), endpoint: endpointValue as string }), TypeError);
   }
 });

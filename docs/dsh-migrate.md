@@ -63,7 +63,7 @@ v3 将持久状态写入 `dsh-migrate/state`，每次迁移一份事件日志，
 2. `npm test`
 3. `go -C cli test ./...`
 4. 编译 Linux 静态原生 CLI 到 `.tmp/dsh-workspace-probe`
-5. 运行[真实 Web Host 探针](../scripts/check-dsh-host.mjs)
+5. 运行[真实 Web Host 探针](../scripts/check-dsh-host.ts)（编译后的 `lib/scripts/check-dsh-host.js`）
 
 本插件的硬依赖 `workspaceRegistry` 来自 DSH Web composition（由 `@deepseek-ai/dsh-workspace` 提供）。v3 的内置 headless boot profile 不提供该服务，而本插件又没有 `dsh.client` 浏览器入口，因此配置关闭内置 `boot` / `web` 检查，改用必须成功的项目专用探针：
 
@@ -94,9 +94,10 @@ v3 在第一个失败检查处停止，不重试、不调用 LLM、不改插件�
 npm run check
 npm test
 go -C cli test ./...
-node --check scripts/check-dsh-host.mjs
+npm run build
+node --check lib/scripts/check-dsh-host.js
 ```
 
 完整目标 DSH 的 Web Host / IPC 检查需要 v3 Action 提供已编译的检查模块和目标版本环境变量，正常由 GitHub 的 Linux runner 执行，不会启动或修改本机当前的 DSH profile。
 
-[回归测试](../test/dsh-migrate.test.mjs)覆盖 v3 工作流约束、内联配置的键与检查命令、`engines.dsh` 与 `peerDependencies` 的一致性、`>=0.2.0` 下限保持，以及 Web profile 与 IPC 握手的失败路径。升级 bot 本身时需重新核对 v3 schema、`@v3` 指向的版本与这些项目专用导入路径。
+[回归测试](../test/dsh-migrate.test.ts)覆盖 v3 工作流约束、内联配置的键与检查命令、`engines.dsh` 与 `peerDependencies` 的一致性、`>=0.2.0` 下限保持，以及 Web profile 与 IPC 握手的失败路径。升级 bot 本身时需重新核对 v3 schema、`@v3` 指向的版本与这些项目专用导入路径。

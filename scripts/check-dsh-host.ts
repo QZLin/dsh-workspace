@@ -8,8 +8,13 @@ const TAG_PREFIX = 'dsh-v';
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 const HOME_PREFIX = 'dsh-workspace-host-probe-';
 
+export interface Release {
+  version: string;
+  tag: string;
+}
+
 /** Accept only canonical semver, optionally with DSH's dsh-v tag prefix. */
-export function parseRelease(value) {
+export function parseRelease(value: unknown): Release {
   if (typeof value !== 'string') throw new Error('A DSH release must be a string.');
   const version = value.startsWith(TAG_PREFIX) ? value.slice(TAG_PREFIX.length) : value;
   const match = VERSION.exec(version);
@@ -23,16 +28,45 @@ export function parseRelease(value) {
 }
 
 /** Never expose a Web launch credential in committed or uploaded diagnostics. */
-export function scrubProbeLog(text) {
-  return text.replace(/([?&]token=)[^&#\s"']+/gi, '$1<redacted>');
+export function scrubProbeLog(text: string): string {
+  return text.replace(/([?&]token=)[^&\s"']+/gi, '$1<redacted>');
+}
+
+export interface ProbeResult {
+  status: number | null;
+  stdout?: string;
+  stderr?: string;
+  error?: Error;
+}
+
+export interface CheckHostOptions {
+  workdir?: string;
+  version: unknown;
+  install: (version: string, cacheRoot: string, options: { timeoutMs: number }) => { ok: boolean; bin?: string; detail?: string };
+  start: (options: Record<string, unknown>) => Promise<{
+    ok: boolean;
+    host?: { stop(): void };
+    failure?: { signature: string; detail: string };
+  }>;
+  cacheRoot?: string;
+  runCli?: (binary: string, args: string[], options: Record<string, unknown>) => ProbeResult;
+}
+
+export interface CheckedHost {
+  tag: string;
+  service: string;
+  protocolVersion: number;
 }
 
 /** The pinned bot Action supplies the real Web composition; the native CLI proves activation. */
-export async function checkHost({ workdir = process.cwd(), version, install, start, cacheRoot,
-  runCli = spawnSync } = {}) {
+const defaultRunCli = spawnSync as unknown as NonNullable<CheckHostOptions['runCli']>;
+
+export async function checkHost({
+  workdir = process.cwd(), version, install, start, cacheRoot, runCli = defaultRunCli,
+}: CheckHostOptions): Promise<CheckedHost> {
   const release = parseRelease(version);
   const home = await mkdtemp(join(tmpdir(), HOME_PREFIX));
-  let host;
+  let host: { stop(): void } | undefined;
   try {
     const installed = install(release.version, cacheRoot ?? join(workdir, '.dsh-migrate', 'dsh'), { timeoutMs: 900_000 });
     if (!installed.ok || !installed.bin) throw new Error(`Target DSH installation failed: ${installed.detail}`);
@@ -41,7 +75,7 @@ export async function checkHost({ workdir = process.cwd(), version, install, sta
       profile: 'probe-web', timeoutMs: 180_000,
       env: { ...process.env, DSH_TELEMETRY_DISABLED: '1' },
     });
-    if (!started.ok) throw new Error(`Web profile failed: ${started.failure.signature}\n${started.failure.detail}`);
+    if (!started.ok) throw new Error(`Web profile failed: ${started.failure!.signature}\n${started.failure!.detail}`);
     host = started.host;
     const env = { ...process.env };
     delete env.DSH_WORKSPACE_SOCKET;
@@ -51,13 +85,15 @@ export async function checkHost({ workdir = process.cwd(), version, install, sta
     if (result.error || result.status !== 0) {
       throw new Error(`Native CLI IPC ping failed: ${result.error?.message ?? result.stderr ?? result.status}`);
     }
-    const ping = JSON.parse(result.stdout);
-    if (ping?.service !== 'dsh-workspace' || ping.protocolVersion !== 1) {
+    const ping = JSON.parse(result.stdout ?? '');
+    if (ping?.service !== 'dsh-workspace' || ping.protocolVersion !== 2) {
       throw new Error('Native CLI returned an unexpected workspace IPC identity.');
     }
     return { tag: release.tag, service: ping.service, protocolVersion: ping.protocolVersion };
   } finally {
-    try { host?.stop(); } finally {
+    try {
+      host?.stop();
+    } finally {
       // Delete only the absolute, private scratch home this invocation created.
       if (!isAbsolute(home) || dirname(home) !== resolve(tmpdir()) || !basename(home).startsWith(HOME_PREFIX)) {
         throw new Error('Refusing to remove an unowned Host probe home.');
@@ -67,8 +103,8 @@ export async function checkHost({ workdir = process.cwd(), version, install, sta
   }
 }
 
-async function main() {
-  let diagnostic;
+async function main(): Promise<void> {
+  let diagnostic: string;
   try {
     const appRoot = process.env.DSH_MIGRATE_APP_ROOT ?? process.env.GITHUB_ACTION_PATH;
     if (!appRoot) {
@@ -82,15 +118,15 @@ async function main() {
     // The probe can boot and serve, but can never send a request to a real model.
     process.env.DSH_MIGRATE_PROBE_BASE_URL = 'http://127.0.0.1:9/v1';
     process.env.DSH_MIGRATE_PROBE_API_KEY = 'probe-placeholder-key';
-    let ensureDsh;
-    let startWebHost;
+    let ensureDsh: CheckHostOptions['install'];
+    let startWebHost: CheckHostOptions['start'];
     try {
       [{ ensureDsh }, { startWebHost }] = await Promise.all([
         import(pathToFileURL(join(resolve(appRoot), 'dist/src/verify/dsh-install.js')).href),
         import(pathToFileURL(join(resolve(appRoot), 'dist/src/verify/web.js')).href),
-      ]);
+      ]) as [{ ensureDsh: CheckHostOptions['install'] }, { startWebHost: CheckHostOptions['start'] }];
     } catch (error) {
-      throw new Error(`The pinned dsh-migrate-bot v3 checkout at ${resolve(appRoot)} does not provide the expected check modules: ${error.message}`);
+      throw new Error(`The pinned dsh-migrate-bot v3 checkout at ${resolve(appRoot)} does not provide the expected check modules: ${(error as Error).message}`);
     }
     const checked = await checkHost({
       version: target,
@@ -100,7 +136,7 @@ async function main() {
     });
     diagnostic = `web-host: pass (${checked.tag})\nnative CLI IPC ping: pass (${checked.service}, protocol ${checked.protocolVersion})\n`;
   } catch (error) {
-    diagnostic = `web-host: fail\n${scrubProbeLog(error.message)}\n`;
+    diagnostic = `web-host: fail\n${scrubProbeLog((error as Error).message)}\n`;
     process.exitCode = 1;
   }
   const logs = resolve(process.env.DSH_MIGRATE_HOME?.trim() || '.dsh-migrate', 'runs/host-probe/checks');
@@ -110,5 +146,8 @@ async function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  main().catch((error) => { console.error(scrubProbeLog(error.message)); process.exitCode = 1; });
+  main().catch((error) => {
+    console.error(scrubProbeLog(error.message));
+    process.exitCode = 1;
+  });
 }

@@ -58,7 +58,7 @@ jobs:
               - npm test
               - go -C cli test ./...
               - CGO_ENABLED=0 go -C cli build -o ../.tmp/dsh-workspace-probe .
-              - node scripts/check-dsh-host.mjs
+              - node lib/scripts/check-dsh-host.js
           checks:
             boot:
               enabled: false

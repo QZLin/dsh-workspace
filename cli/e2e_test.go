@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -83,13 +84,17 @@ func envelope(id string, result any) []byte {
 	return encoded
 }
 
-func TestNativeTransportRawFidelityAndFragmentedCRLF(t *testing.T) {
+func TestNativeTransportPathAbsolutizationAndFragmentedCRLF(t *testing.T) {
 	listener, endpoint := localTestListener(t)
-	rawPath, rawTitle := `C:relative\..\~/does not exist`, "  raw \t title \n 世界  "
+	rawPath, rawTitle := `./relative/../does not exist`, "  raw \t title \n 世界  "
 	received, done := serveOne(listener, func(request rpcRequest) []byte {
-		return append(envelope(request.ID, map[string]string{"id": "id", "path": rawPath, "title": rawTitle}), '\r', '\n')
+		return append(envelope(request.ID, map[string]string{"id": "id", "path": request.Params["path"], "title": rawTitle}), '\r', '\n')
 	})
 	var stdout, stderr bytes.Buffer
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
 	code := run(context.Background(), []string{"--json", "add", rawPath, "--endpoint", endpoint, "--title", rawTitle, "--timeout", "2000"}, &stdout, &stderr, nativeDependencies())
 	if code != exitSuccess || stderr.Len() != 0 {
 		t.Fatalf("native IPC: code=%d stdout=%q stderr=%q", code, &stdout, &stderr)
@@ -98,12 +103,73 @@ func TestNativeTransportRawFidelityAndFragmentedCRLF(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := <-received
-	if request.JSONRPC != "2.0" || request.ID == "" || request.Method != "workspace.add" || !reflect.DeepEqual(request.Params, map[string]string{"path": rawPath, "title": rawTitle}) {
-		t.Fatalf("native request changed arguments: %#v", request)
+	absolute, err := filepath.Abs(rawPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if absolute != filepath.Join(cwd, "does not exist") {
+		t.Fatalf("fixture cwd changed: %q -> %q", cwd, absolute)
+	}
+	if request.JSONRPC != "2.0" || request.ID == "" || request.Method != "workspace.add" || !reflect.DeepEqual(request.Params, map[string]string{"path": absolute, "title": rawTitle}) {
+		t.Fatalf("native request did not absolutize exactly the path: %#v (want %q)", request, absolute)
 	}
 	var result map[string]string
-	if json.Unmarshal(stdout.Bytes(), &result) != nil || result["path"] != rawPath || result["title"] != rawTitle {
+	if json.Unmarshal(stdout.Bytes(), &result) != nil || result["path"] != absolute || result["title"] != rawTitle {
 		t.Fatalf("native JSON output changed strings: %q", &stdout)
+	}
+}
+
+func TestNativeIdentityArgumentsAreNotAbsolutized(t *testing.T) {
+	listener, endpoint := localTestListener(t)
+	rawTitle := "  世界 title  "
+	received, done := serveOne(listener, func(request rpcRequest) []byte {
+		return append(envelope(request.ID, map[string]string{"id": "id", "path": "/p", "title": rawTitle}), '\n')
+	})
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{"--json", "rename", "--id", " 5/../id ", rawTitle, "--endpoint", endpoint, "--timeout", "2000"}, &stdout, &stderr, nativeDependencies())
+	if code != exitSuccess || stderr.Len() != 0 {
+		t.Fatalf("rename by id: code=%d stdout=%q stderr=%q", code, &stdout, &stderr)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	request := <-received
+	if !reflect.DeepEqual(request.Params, map[string]string{"id": " 5/../id ", "title": rawTitle}) {
+		t.Fatalf("ids and titles must reach the registry unchanged: %#v", request.Params)
+	}
+}
+
+func TestNativeMainResolvesRelativePathsAgainstItsOwnCwd(t *testing.T) {
+	// The reported bug: `remove .` must unregister the current directory, so the
+	// full binary has to send its absolute cwd rather than the literal ".".
+	listener, endpoint := localTestListener(t)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	received, done := serveOne(listener, func(request rpcRequest) []byte {
+		return append(envelope(request.ID, map[string]any{"id": "workspace-id", "deleted": true}), '\n')
+	})
+	code, stdout, stderr := runHelper(t, "remove", ".", "--endpoint", endpoint, "--json", "--timeout", "5000")
+	if code != exitSuccess || stderr != "" {
+		t.Fatalf("remove .: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	request := <-received
+	if request.Method != "workspace.remove" {
+		t.Fatalf("method = %q", request.Method)
+	}
+	if request.Params["path"] != cwd {
+		t.Fatalf("path = %q, want the caller's cwd %q", request.Params["path"], cwd)
+	}
+	if _, ok := request.Params["id"]; ok {
+		t.Fatalf("a path argument must not also send an id: %#v", request.Params)
+	}
+	var result map[string]any
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil || result["id"] != "workspace-id" || result["deleted"] != true {
+		t.Fatalf("stdout = %q", stdout)
 	}
 }
 

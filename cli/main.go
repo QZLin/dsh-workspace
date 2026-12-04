@@ -7,11 +7,12 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync/atomic"
 	"syscall"
 )
 
-var version = "0.1.0"
+var version = "0.2.0"
 
 const (
 	exitSuccess  = 0
@@ -41,10 +42,14 @@ type dependencies struct {
 	resolver endpointResolver
 	dial     dialFunc
 	newID    func() (string, error)
+	absPath  func(string) (string, error)
 }
 
 func nativeDependencies() dependencies {
-	return dependencies{resolver: nativeEndpointResolver(), dial: dialLocal, newID: newRequestID}
+	return dependencies{
+		resolver: nativeEndpointResolver(), dial: dialLocal, newID: newRequestID,
+		absPath: filepath.Abs,
+	}
 }
 
 func main() {
@@ -84,6 +89,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, deps depe
 	if in.version {
 		return writeOutput(stdout, stderr, []byte("dsh-workspace "+version+"\n"))
 	}
+	if err := in.validateOptions(); err != nil {
+		return reportFailure(stderr, err)
+	}
 	endpoint, err := deps.resolver.resolve(in)
 	if err != nil {
 		return reportFailure(stderr, err)
@@ -96,12 +104,22 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, deps depe
 		return writeOutput(stdout, stderr, output)
 	}
 	method, params := in.request()
+	// Relative paths are resolved against the caller's working directory here,
+	// because only this process shares that directory with the user. The Host
+	// must never guess it.
+	abs := deps.absPath
+	if abs == nil {
+		abs = filepath.Abs
+	}
+	if err := resolvePathParams(params, abs); err != nil {
+		return reportFailure(stderr, err)
+	}
 	client := rpcClient{dial: deps.dial, newID: deps.newID, timeout: in.timeout}
 	result, err := client.call(ctx, endpoint, method, params)
 	if err != nil {
 		return reportFailure(stderr, err)
 	}
-	output, err := formatResult(in.command, result, in.json)
+	output, err := formatResult(in, result)
 	if err != nil {
 		return reportFailure(stderr, err)
 	}
@@ -139,28 +157,36 @@ func helpText(goos string) string {
 Usage:
   dsh-workspace [options] add <path> [--title <title>]
   dsh-workspace [options] list
-  dsh-workspace [options] get <id>
-  dsh-workspace [options] rename <id> <title>
-  dsh-workspace [options] remove <id>            (aliases: delete, rm)
-  dsh-workspace [options] move <id> [--before <id>]
+  dsh-workspace [options] get <path>|--id <id>
+  dsh-workspace [options] rename <path> <title>|--id <id> <title>
+  dsh-workspace [options] remove <path>|--id <id>   (aliases: delete, rm)
+  dsh-workspace [options] move <path>|--id <id> [--before <path>|--before-id <id>]
   dsh-workspace [options] resolve <path>
-  dsh-workspace [options] status <id>
+  dsh-workspace [options] status <path>|--id <id>
   dsh-workspace [options] ping
   dsh-workspace [options] endpoint               (offline; never connects)
 
 Options (anywhere before a standalone --):
   --json                Print successful results as JSON
+  --id <id>             Select the workspace by id instead of by path
+  --before <path>       move anchor by path (alias: --before-path)
+  --before-id <id>      move anchor by id
   --timeout <ms>        Positive integer milliseconds; default 5000
   --dshHome <home>      DSH home (alias: --dsh-home)
   --endpoint <endpoint> Override the local socket/full local Windows pipe
 ` + alias + `  --help, -h            Show help
   --version, -v         Show version
 
-Business paths and titles are sent unchanged. Use -- for values beginning
-with -. The client never launches DSH, searches profiles, or retries a request.
-Only endpoint/home configuration is normalized. Whitespace-only environment
-values are ignored. Unix endpoint env: DSH_WORKSPACE_SOCKET; Windows:
-DSH_WORKSPACE_PIPE. Otherwise use explicit home, DSH_HOME, or ~/.dsh.
+Workspaces are addressed by path by default; --id names one by registry id
+instead. Path arguments are made absolute against the current directory, and
+their . and .. segments, duplicate separators and trailing separators are
+removed. Symlinks and letter case are left to the registry, and the Host
+matches both the given and the physical spelling. Titles and ids are sent
+unchanged. Use -- for values beginning with -. The client never launches DSH,
+searches profiles, or retries a request. Only endpoint/home configuration is
+normalized. Whitespace-only environment values are ignored. Unix endpoint env:
+DSH_WORKSPACE_SOCKET; Windows: DSH_WORKSPACE_PIPE. Otherwise use explicit
+home, DSH_HOME, or ~/.dsh.
 Windows endpoint overrides must use \\.\pipe\NAME; remote pipes are rejected.
 
 Exit codes: 0 success, 1 remote error, 2 arguments/configuration, 3 connection/I/O,
