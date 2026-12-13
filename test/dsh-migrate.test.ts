@@ -68,8 +68,12 @@ test('The workflow uses pinned QZLin v3 state and proposal semantics', async () 
 
   // The floor is declared twice and must agree; the peer stays optional so
   // installing the plugin never pulls the private harness package.
-  assert.equal(manifest.engines.dsh, '>=0.2.0 <0.3.0');
-  assert.equal(manifest.peerDependencies['@deepseek-ai/dsh-workspace'], manifest.engines.dsh);
+  const dshRange = manifest.engines.dsh;
+  assert.match(dshRange, /^>=0\.2\.0(?:\s|$)/,
+    'the DSH compatibility range must retain the 0.2.0 floor');
+  assert.doesNotMatch(dshRange, /[\r\n]/,
+    'the DSH compatibility range must be a single-line semver range');
+  assert.equal(manifest.peerDependencies['@deepseek-ai/dsh-workspace'], dshRange);
   assert.equal(manifest.peerDependenciesMeta['@deepseek-ai/dsh-workspace'].optional, true);
   assert.match(probe, /DSH_MIGRATE_TARGET_VERSION/);
   assert.match(probe, /GITHUB_ACTION_PATH/);

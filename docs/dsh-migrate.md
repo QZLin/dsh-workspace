@@ -21,17 +21,17 @@
 
 ```json
 "engines": {
-  "dsh": ">=0.2.0 <0.3.0"
+  "dsh": ">=0.2.0 <0.3.0 || ^0.3.0-rc.1"
 },
 "peerDependencies": {
-  "@deepseek-ai/dsh-workspace": ">=0.2.0 <0.3.0"
+  "@deepseek-ai/dsh-workspace": ">=0.2.0 <0.3.0 || ^0.3.0-rc.1"
 },
 "peerDependenciesMeta": {
   "@deepseek-ai/dsh-workspace": { "optional": true }
 }
 ```
 
-- `engines.dsh` 是宿主侧的门槛，用于判断当前 DSH 是否在支持范围内；**v3 从不改写它**。
+- `engines.dsh` 是宿主侧的门槛，用于判断当前 DSH 是否在支持范围内；目标版本通过验证后，v3 会与 peerDependencies 一起追加兼容分支。
 - `peerDependencies` 指名本插件注入的 `workspaceRegistry` 由哪个包提供（`@deepseek-ai/dsh-workspace`）。`peerDependenciesMeta.optional` 让它在安装时不被自动拉取——该包是受限发布的 harness 包，应由 DSH profile 提供，而不是随插件安装。
 - `>=0.2.0` 是项目声明的最低支持版本，自动迁移**不得提高这个下限**；是否放弃旧版支持或扩大上界由维护者根据实际验证结果决定。
 
@@ -41,7 +41,7 @@ v3 对 `@deepseek-ai/dsh-*` 包的更新策略与上面一致：
 - `devDependencies` 移到目标版本。
 - 本项目设置 `bump.ownVersion: false`，因此不会自动提高插件自身版本。
 
-所以目标版本超出当前范围时，proposal 只会在 `peerDependencies` 上追加分支，`engines.dsh` 保持原样。若目标版本不能实际加载，检查失败，不会自动放宽任何范围。
+所以目标版本超出当前范围时，proposal 会在 `peerDependencies` 和 `engines.dsh` 两处声明中追加分支，并保留原有最低支持版本。若目标版本不能实际加载，检查失败，不会自动放宽任何范围。
 
 ## state、proposal 与 PR
 
@@ -70,7 +70,7 @@ v3 将持久状态写入 `dsh-migrate/state`，每次迁移一份事件日志，
 - 从固定的 v3 Action checkout 导入 `ensureDsh` 与 `startWebHost`。
 - 安装并启动本次迁移已解析出的目标 DSH，在真实 Web profile 中加载插件。
 - 等待 Web server-ready 后，通过刚编译的独立原生 CLI 执行只读 `ping`。
-- 同时校验 IPC 服务名 `dsh-workspace` 与协议版本 `1`；只有 Web 启动和 IPC 身份都正确才通过。
+- 同时校验 IPC 服务名 `dsh-workspace` 与协议版本 `2`；只有 Web 启动和 IPC 身份都正确才通过。
 
 探针不打开浏览器。它使用占位 API key 和不可用的本地模型端点，只验证 composition 与插件激活，不会发送真实模型请求。v3 在运行 mechanical 命令前也会移除 Action 持有的凭证。
 
