@@ -42,7 +42,10 @@ test('The workflow uses pinned QZLin v3 state and proposal semantics', async () 
   assert.match(workflow, /GITHUB_TOKEN: \$\{\{ github\.token \}\}/);
   assert.match(config, /^target: latest$/m);
   assert.match(config, /^autoMerge: true$/m);
-  assert.doesNotMatch(config, /ownVersion: false|hooks:|tests:/);
+  assert.doesNotMatch(config, /ownVersion: false|\bnpm\b/);
+  assert.match(config, /pnpm install --frozen-lockfile/);
+  assert.match(config, /pnpm run check/);
+  assert.match(config, /pnpm test/);
 
   assert.match(config, /^\s+boot:\s*$/m);
   assert.match(config, /^\s+web:\s*$/m);

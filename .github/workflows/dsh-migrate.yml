@@ -25,6 +25,13 @@ jobs:
           config: |
             target: latest
             autoMerge: true
+            hooks:
+              beforeChecks:
+                - pnpm install --frozen-lockfile
+            tests:
+              commands:
+                - pnpm run check
+                - pnpm test
             checks:
               boot:
                 enabled: false

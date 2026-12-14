@@ -13,7 +13,7 @@
 
 本包的 [安装补丁](cordis.patch.yml) 仅插入 `workspace-ipc` 一行；[插件入口](index.ts) 明确声明 `inject: ['workspaceRegistry']`。当前 profile 必须已经提供该服务；插件不会为了满足依赖自行创建新的 profile 或启动另一个 registry。
 
-源码是 TypeScript，运行的是编译产物 `lib/`。本地目录安装是链接安装，必须保留该目录，并先执行 `npm run build` 生成 `lib/`。分发时使用 `npm pack`：`files` 只包含编译后的 JavaScript 与 `.d.ts`，不含 TypeScript 源码，因此 `npm pack` 前必须先构建。Host 插件只有 Node 内建模块依赖，没有安装脚本。
+源码是 TypeScript，运行的是编译产物 `lib/`。本地目录安装是链接安装，必须保留该目录，并先执行 `pnpm run build` 生成 `lib/`。分发时使用 `pnpm pack`：`files` 只包含编译后的 JavaScript 与 `.d.ts`，不含 TypeScript 源码，因此 `pnpm pack` 前必须先构建。Host 插件只有 Node 内建模块依赖，没有安装脚本。
 
 ### 原生 CLI
 
@@ -21,14 +21,14 @@
 
 ```sh
 # 先编译 TypeScript 到 lib/，构建脚本本身也从那里运行
-npm install
-npm run build
+pnpm install --frozen-lockfile
+pnpm run build
 
 # 当前系统的独立二进制
-npm run build:cli
+pnpm run build:cli
 
 # Windows/Linux/macOS，各 amd64 和 arm64 的分发二进制
-npm run build:cli -- --all
+pnpm run build:cli --all
 ```
 
 本机构建输出到 `dist/dsh-workspace`，Windows 输出 `dist/dsh-workspace.exe`。全平台输出到 `dist/<GOOS>-<GOARCH>/`，同时生成 SHA-256 校验列表。直接运行，或将对应二进制放入已有 PATH 目录；项目不会擅自改全局 PATH。
@@ -166,28 +166,28 @@ dsh-workspace list --endpoint /data/dsh/.dsh-workspace.sock
 
 ## 自动适配 DSH 版本（无 LLM）
 
-[自动迁移工作流](.github/workflows/dsh-migrate.yml)直接调用 [QZLin/dsh-migrate-bot v3](https://github.com/QZLin/dsh-migrate-bot/tree/v3)，以最新 DSH 标签为目标更新兼容声明，并按默认策略递增插件 patch 版本。工作流只包含 checkout 和 bot 两步，使用默认 mechanical 检查，关闭内置 boot/web 检查；通过后自动合并 proposal PR，失败时保留 draft PR，不调用 LLM 修复。修改该 workflow 或手动触发时运行。
+[自动迁移工作流](.github/workflows/dsh-migrate.yml)直接调用 [QZLin/dsh-migrate-bot v3](https://github.com/QZLin/dsh-migrate-bot/tree/v3)，以最新 DSH 标签为目标更新兼容声明，并按默认策略递增插件 patch 版本。工作流只包含 checkout 和 bot 两步，通过 hook 使用 pnpm 安装依赖并运行检查，关闭内置 boot/web 检查；通过后自动合并 proposal PR，失败时保留 draft PR，不调用 LLM 修复。修改该 workflow 或手动触发时运行。
 
 [包清单](package.json)用 `engines.dsh` 和可选的 `peerDependencies` 同时声明 DSH 兼容范围，两者都是 `>=0.2.0 <0.3.0 || ^0.3.0-rc.1`。最低支持版本保持为 DSH `0.2.0`，自动迁移不会提高该下限，也不会自动修改插件源码；目标版本超出当前范围时，会在两处声明中追加兼容分支。state / proposal 分支、仓库权限、检查边界和故障处理见[自动迁移说明](docs/dsh-migrate.md)。
 
 ## 开发与验证
 
 ```sh
-npm install
-npm run build          # TypeScript -> lib/
-npm run typecheck      # 源码类型检查（严格模式）
-npm run check
-npm test               # 编译并运行 lib/test/*.test.js
+pnpm install --frozen-lockfile
+pnpm run build          # TypeScript -> lib/
+pnpm run typecheck      # 源码类型检查（严格模式）
+pnpm run check
+pnpm test               # 编译并运行 lib/test/*.test.js
 go -C cli test ./...
-npm run build:cli
+pnpm run build:cli
 
 # 必须已在当前运行 profile 安装插件；仅对 CLI 进行实际连接测试
 node lib/scripts/verify-live.js
 
-npm pack --dry-run
+pnpm pack --dry-run
 ```
 
-[Node 测试](test)（TypeScript，编译到 `lib/test/`）不启动 DSH，用注入的 registry double 和真实本地 IPC 测试协议、路径解析与匹配、幂等、错误、限流与 dispose。[Go 测试](cli) 验证独立 CLI 的参数、端点、IO、超时、协议与退出码。[自动迁移工作流](.github/workflows/dsh-migrate.yml)使用 bot 默认 mechanical 检查；非 Unix 机器上的 Go 测试会明确跳过 chmod/stale/hardlink 的实机 Unix 行为，不把跳过写成通过。
+[Node 测试](test)（TypeScript，编译到 `lib/test/`）不启动 DSH，用注入的 registry double 和真实本地 IPC 测试协议、路径解析与匹配、幂等、错误、限流与 dispose。[Go 测试](cli) 验证独立 CLI 的参数、端点、IO、超时、协议与退出码。[自动迁移工作流](.github/workflows/dsh-migrate.yml)使用 pnpm 检查命令；非 Unix 机器上的 Go 测试会明确跳过 chmod/stale/hardlink 的实机 Unix 行为，不把跳过写成通过。
 
 [实际验证脚本](scripts/verify-live.ts) 保存当前注册顺序，创建一个独立临时测试目录，检查 CLI 增查改序删和错误，再只移除它自己创建的工作区注册，并核对原注册列表完全恢复。它同时验证同一目录的多种写法（`.`、末尾分隔符、`x/..`）命中同一工作区，以及 `--id` 与路径两种目标等价。它不创建 DSH profile，不删除真实项目目录或会话。连接不确定时不重试修改；会报告需要人工核对的测试 id。
 
