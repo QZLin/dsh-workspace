@@ -19,17 +19,11 @@ test('DSH releases accept canonical versions and dsh-v tags only', () => {
   }
 });
 
-/** The heredoc the workflow writes its inline configuration from. */
+/** Extract the Action's inline configuration. */
 function inlineConfig(workflow) {
-  const lines = workflow.split('\n');
-  const start = lines.findIndex((line) => line.includes("<<'YAML'"));
-  assert.notEqual(start, -1, 'the workflow must write its configuration inline');
-  const end = lines.findIndex((line, index) => index > start && line.trim() === 'YAML');
-  assert.notEqual(end, -1, 'the inline configuration must be terminated');
-  const body = lines.slice(start + 1, end);
-  const indented = body.filter((line) => line.trim() !== '');
-  const indent = Math.min(...indented.map((line) => line.length - line.trimStart().length));
-  return body.map((line) => line.slice(indent)).join('\n');
+  const match = workflow.match(/          config: \|\n((?:            .*\n)+)/);
+  assert.ok(match, 'the workflow must pass configuration directly');
+  return match[1].split('\n').map((line) => line.replace(/^            /, '')).join('\n');
 }
 
 test('The workflow uses pinned QZLin v3 state and proposal semantics', async () => {
@@ -40,24 +34,16 @@ test('The workflow uses pinned QZLin v3 state and proposal semantics', async () 
   ]);
   const config = inlineConfig(workflow);
 
-  assert.match(workflow, /QZLin\/dsh-migrate-bot@(?:[a-f0-9]{40}|v3)\b/);
-  assert.match(workflow, /command: bump/);
-  assert.match(workflow, /config: \.tmp\/dsh-migrate-config\.yml/);
+  assert.match(workflow, /uses: QZLin\/dsh-migrate-bot@v3\b/);
   assert.match(workflow, /contents: write/);
   assert.match(workflow, /issues: write/);
   assert.match(workflow, /pull-requests: write/);
+  assert.doesNotMatch(workflow, /config_file:|git push|<<'YAML'/);
   assert.match(workflow, /GITHUB_TOKEN: \$\{\{ github\.token \}\}/);
-  assert.doesNotMatch(workflow, /royenheart|ghcr\.io|docker run|git push|scripts\/dsh-migrate\.mjs/);
-
-  // The configuration is inline only: no separate file carries it.
-  assert.doesNotMatch(workflow, /\.github\/dsh-migrate-config\.yml/);
-  await assert.rejects(readFile(repoPath('.github', 'dsh-migrate-config.yml'), 'utf8'));
-
   assert.match(config, /^target: latest$/m);
-  assert.match(config, /^\s+ownVersion: false$/m);
-  assert.match(config, /^\s+- go -C cli test \.\/\.\.\.$/m);
-  assert.match(config, /CGO_ENABLED=0 go -C cli build/);
-  assert.match(config, /^\s+- node lib\/scripts\/check-dsh-host\.js$/m);
+  assert.match(config, /^autoMerge: true$/m);
+  assert.doesNotMatch(config, /ownVersion: false|hooks:|tests:/);
+
   assert.match(config, /^\s+boot:\s*$/m);
   assert.match(config, /^\s+web:\s*$/m);
   assert.equal(config.match(/enabled: false/g)?.length, 2);

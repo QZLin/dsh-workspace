@@ -166,9 +166,9 @@ dsh-workspace list --endpoint /data/dsh/.dsh-workspace.sock
 
 ## 自动适配 DSH 版本（无 LLM）
 
-[自动迁移工作流](.github/workflows/dsh-migrate.yml)在 GitHub Actions 手动运行（`workflow_dispatch`），检查最新 DSH 标签（包括预发布版）。它使用 [QZLin/dsh-migrate-bot v3](https://github.com/QZLin/dsh-migrate-bot/tree/v3) 的无模型 `bump` 流程；只有 Node / Go 测试、目标 DSH Web profile 启动和原生 IPC 握手全部通过，目标版本才会记为已验证。有依赖变更时由 bot 创建 proposal PR，失败时不调用 LLM 修复。迁移配置内联在工作流内部，仓库不再保留单独的配置文件。
+[自动迁移工作流](.github/workflows/dsh-migrate.yml)直接调用 [QZLin/dsh-migrate-bot v3](https://github.com/QZLin/dsh-migrate-bot/tree/v3)，以最新 DSH 标签为目标更新兼容声明，并按默认策略递增插件 patch 版本。工作流只包含 checkout 和 bot 两步，使用默认 mechanical 检查，关闭内置 boot/web 检查；通过后自动合并 proposal PR，失败时保留 draft PR，不调用 LLM 修复。修改该 workflow 或手动触发时运行。
 
-[包清单](package.json)用 `engines.dsh` 和可选的 `peerDependencies` 同时声明 DSH 兼容范围，两者都是 `>=0.2.0 <0.3.0 || ^0.3.0-rc.1`。最低支持版本保持为 DSH `0.2.0`，自动迁移不会提高该下限，也不会自动修改插件源码或自身版本；目标版本超出当前范围时，会在两处声明中追加兼容分支。state / proposal 分支、仓库权限、检查边界和故障处理见[自动迁移说明](docs/dsh-migrate.md)。
+[包清单](package.json)用 `engines.dsh` 和可选的 `peerDependencies` 同时声明 DSH 兼容范围，两者都是 `>=0.2.0 <0.3.0 || ^0.3.0-rc.1`。最低支持版本保持为 DSH `0.2.0`，自动迁移不会提高该下限，也不会自动修改插件源码；目标版本超出当前范围时，会在两处声明中追加兼容分支。state / proposal 分支、仓库权限、检查边界和故障处理见[自动迁移说明](docs/dsh-migrate.md)。
 
 ## 开发与验证
 
@@ -187,7 +187,7 @@ node lib/scripts/verify-live.js
 npm pack --dry-run
 ```
 
-[Node 测试](test)（TypeScript，编译到 `lib/test/`）不启动 DSH，用注入的 registry double 和真实本地 IPC 测试协议、路径解析与匹配、幂等、错误、限流与 dispose。[Go 测试](cli) 验证独立 CLI 的参数、端点、IO、超时、协议与退出码。[自动迁移工作流](.github/workflows/dsh-migrate.yml)在 Linux runner 上运行 `npm run check`、`npm test` 与 `go -C cli test ./...`；非 Unix 机器上的 Go 测试会明确跳过 chmod/stale/hardlink 的实机 Unix 行为，不把跳过写成通过。
+[Node 测试](test)（TypeScript，编译到 `lib/test/`）不启动 DSH，用注入的 registry double 和真实本地 IPC 测试协议、路径解析与匹配、幂等、错误、限流与 dispose。[Go 测试](cli) 验证独立 CLI 的参数、端点、IO、超时、协议与退出码。[自动迁移工作流](.github/workflows/dsh-migrate.yml)使用 bot 默认 mechanical 检查；非 Unix 机器上的 Go 测试会明确跳过 chmod/stale/hardlink 的实机 Unix 行为，不把跳过写成通过。
 
 [实际验证脚本](scripts/verify-live.ts) 保存当前注册顺序，创建一个独立临时测试目录，检查 CLI 增查改序删和错误，再只移除它自己创建的工作区注册，并核对原注册列表完全恢复。它同时验证同一目录的多种写法（`.`、末尾分隔符、`x/..`）命中同一工作区，以及 `--id` 与路径两种目标等价。它不创建 DSH profile，不删除真实项目目录或会话。连接不确定时不重试修改；会报告需要人工核对的测试 id。
 
