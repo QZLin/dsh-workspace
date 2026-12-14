@@ -1,6 +1,6 @@
 {
   "name": "dsh-workspace-ipc",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Local workspace JSON-RPC IPC for the running DeepSeek Harness profile, with an independent native dsh-workspace CLI.",
   "type": "module",
   "license": "MIT",
