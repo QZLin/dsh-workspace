@@ -1,15 +1,15 @@
 {
   "name": "dsh-workspace-ipc",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Local workspace JSON-RPC IPC for the running DeepSeek Harness profile, with an independent native dsh-workspace CLI.",
   "type": "module",
   "license": "MIT",
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.2.0 <0.4.0-0 || ^0.3.0-0"
+    "dsh": ">=0.2.0 <0.4.0-0 || ^0.3.0-0 || ^0.4.0-alpha.1"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-workspace": ">=0.2.0 <0.4.0-0 || ^0.3.0-0"
+    "@deepseek-ai/dsh-workspace": ">=0.2.0 <0.4.0-0 || ^0.3.0-0 || ^0.4.0-alpha.1"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-workspace": {
