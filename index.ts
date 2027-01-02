@@ -1,6 +1,6 @@
 import { resolveEndpoint } from './src/endpoint.js';
 import { createWorkspaceIpcServer, type Logger } from './src/server.js';
-import type { RpcRegistry } from './src/rpc.js';
+import { adaptRegistry, type HostRegistry } from './src/registry.js';
 
 export const name = 'dsh-workspace-ipc';
 export const inject = ['workspaceRegistry'];
@@ -12,7 +12,7 @@ export interface PluginConfig {
 
 /** The slice of the Host context this plugin depends on. */
 export interface PluginContext {
-  workspaceRegistry: RpcRegistry;
+  workspaceRegistry: HostRegistry;
   logger: Logger;
   effect(start: () => Promise<() => Promise<void>>, label?: string): Promise<unknown>;
 }
@@ -22,7 +22,7 @@ export async function apply(ctx: PluginContext, config: PluginConfig = {}): Prom
   await ctx.effect(async () => {
     const endpoint = resolveEndpoint({ dshHome: config.dshHome, endpoint: config.endpoint });
     const ipc = await createWorkspaceIpcServer({
-      registry: ctx.workspaceRegistry,
+      registry: adaptRegistry(ctx.workspaceRegistry),
       endpoint,
       logger: ctx.logger,
     });
